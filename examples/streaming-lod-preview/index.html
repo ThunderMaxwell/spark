@@ -1,0 +1,154 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Streaming LoD Preview</title>
+  <style>
+    html, body { margin: 0; height: 100%; overflow: hidden; background: #0e1116; }
+    #hud {
+      position: fixed;
+      top: 12px;
+      left: 12px;
+      z-index: 10;
+      color: #fff;
+      font-family: Inter, system-ui, sans-serif;
+      background: rgba(0,0,0,.45);
+      border: 1px solid rgba(255,255,255,.2);
+      border-radius: 8px;
+      padding: 10px 12px;
+      max-width: 360px;
+      line-height: 1.4;
+      font-size: 13px;
+    }
+    #hud code { color: #ff9ba5; }
+  </style>
+</head>
+<body>
+  <div id="hud">Loading manifest ...</div>
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "/examples/js/vendor/three/build/three.module.js",
+        "@sparkjsdev/spark": "/dist/spark.module.js"
+      }
+    }
+  </script>
+  <script type="module">
+    import * as THREE from "three";
+    import { SparkControls, SplatMesh } from "@sparkjsdev/spark";
+
+    const hud = document.getElementById("hud");
+    const params = new URLSearchParams(window.location.search);
+    const manifestUrl = params.get("manifest") || "/assets/lod-world/manifest.json";
+
+    const scene = new THREE.Scene();
+    const camera = new THREE.PerspectiveCamera(70, window.innerWidth / window.innerHeight, 0.01, 2000);
+    camera.position.set(0, 0, 2);
+
+    const renderer = new THREE.WebGLRenderer({ antialias: true });
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    document.body.appendChild(renderer.domElement);
+
+    const controls = new SparkControls({ canvas: renderer.domElement });
+
+    const loading = new Set();
+    const active = new Map();
+    let manifest;
+
+    function distanceToAabb(pos, min, max) {
+      const dx = Math.max(min[0] - pos.x, 0, pos.x - max[0]);
+      const dy = Math.max(min[1] - pos.y, 0, pos.y - max[1]);
+      const dz = Math.max(min[2] - pos.z, 0, pos.z - max[2]);
+      return Math.hypot(dx, dy, dz);
+    }
+
+    function tileKey(tile) {
+      return `${tile.id}`;
+    }
+
+    async function loadTile(tile) {
+      const key = tileKey(tile);
+      if (active.has(key) || loading.has(key)) return;
+      loading.add(key);
+      try {
+        const mesh = new SplatMesh({ url: tile.url });
+        mesh.quaternion.set(1, 0, 0, 0);
+        scene.add(mesh);
+        active.set(key, { mesh, tile });
+      } finally {
+        loading.delete(key);
+      }
+    }
+
+    function unloadTile(key) {
+      const item = active.get(key);
+      if (!item) return;
+      scene.remove(item.mesh);
+      active.delete(key);
+    }
+
+    function updateStreaming() {
+      if (!manifest) return;
+      const pos = camera.position;
+      const keep = new Set();
+
+      for (const level of manifest.levels) {
+        for (const tile of level.tiles) {
+          const d = distanceToAabb(pos, tile.min, tile.max);
+          const shouldLoad = d >= level.near && d < level.far;
+          if (shouldLoad) {
+            keep.add(tileKey(tile));
+            loadTile(tile);
+          }
+        }
+      }
+
+      for (const [key] of active) {
+        if (!keep.has(key)) unloadTile(key);
+      }
+
+      hud.innerHTML = [
+        `<strong>Streaming LoD Preview</strong>`,
+        `manifest: <code>${manifestUrl}</code>`,
+        `active tiles: ${active.size}`,
+        `loading: ${loading.size}`,
+        `camera: ${pos.x.toFixed(2)}, ${pos.y.toFixed(2)}, ${pos.z.toFixed(2)}`,
+      ].join("<br />");
+    }
+
+    async function init() {
+      manifest = await fetch(manifestUrl).then((r) => {
+        if (!r.ok) throw new Error(`Failed to fetch manifest: ${r.status}`);
+        return r.json();
+      });
+
+      const b = manifest.bounds;
+      if (b?.min && b?.max) {
+        camera.position.set(
+          (b.min[0] + b.max[0]) * 0.5,
+          (b.min[1] + b.max[1]) * 0.5,
+          Math.max(2, (b.max[2] - b.min[2]) * 1.5),
+        );
+      }
+    }
+
+    window.addEventListener("resize", () => {
+      camera.aspect = window.innerWidth / window.innerHeight;
+      camera.updateProjectionMatrix();
+      renderer.setSize(window.innerWidth, window.innerHeight);
+    });
+
+    init().catch((error) => {
+      hud.innerHTML = `<strong>Streaming LoD Preview</strong><br/>${error.message}`;
+      console.error(error);
+    });
+
+    renderer.setAnimationLoop(() => {
+      controls.update(camera);
+      updateStreaming();
+      renderer.render(scene, camera);
+    });
+  </script>
+</body>
+</html>

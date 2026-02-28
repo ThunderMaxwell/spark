@@ -222,3 +222,30 @@ npm run site:deploy
 To compress a splat to [spz](https://scaniverse.com/spz) run
 
 `npm run assets:compress <file or URL to ply>`
+
+### Build a multi-file streaming LoD package (2.0-preview style workflow)
+
+If you want a practical multi-file LoD pipeline from a single `.ply`, use:
+
+```sh
+npm run lod:build -- <input.ply> <outputDir> --base-url <served-path-prefix>
+```
+
+Example:
+
+```sh
+npm run lod:build -- ./assets/scene.ply ./assets/lod-world --base-url /assets/lod-world
+```
+
+This generates:
+
+- `manifest.json`
+- `l0/*.spz` near tiles
+- `l1/*.spz` mid tiles
+- `l2/*.spz` far tiles
+
+You can then open:
+
+`/examples/streaming-lod-preview/?manifest=/assets/lod-world/manifest.json`
+
+to stream LoD tiles in/out based on camera distance.
